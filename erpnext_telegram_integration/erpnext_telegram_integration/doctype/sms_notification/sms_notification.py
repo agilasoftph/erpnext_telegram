@@ -12,6 +12,7 @@ from frappe.modules.utils import export_module_json, get_doc_module
 from six import string_types
 from frappe.core.doctype.sms_settings.sms_settings import send_sms
 from frappe.contacts.doctype.contact.contact import get_default_contact, get_contact_details
+from erpnext_telegram_integration.erpnext_telegram_integration.doctype.telegram_notification.telegram_notification import set_property_after_alert
 
 class SMSNotification(Document):
 	def onload(self):
@@ -125,15 +126,7 @@ class SMSNotification(Document):
 		if self.channel == 'SMS':
 			self.send_sms_msg(doc, context)
 
-		if self.set_property_after_alert:
-			allow_update = True
-			if doc.docstatus == 1 and not doc.meta.get_field(self.set_property_after_alert).allow_on_submit:
-				allow_update = False
-
-			if allow_update:
-				frappe.db.set_value(doc.doctype, doc.name, self.set_property_after_alert,
-					self.property_value, update_modified = False)
-				doc.set(self.set_property_after_alert, self.property_value)
+		set_property_after_alert(self, doc)
 
 
 	def send_sms_msg(self, doc, context):
