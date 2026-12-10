@@ -78,6 +78,15 @@ def get_context(context):
 
 			frappe.throw(_("Cannot set Notification on Document Type {0}").format(self.document_type))
 
+	def can_access(self, doc, ptype="read"):
+		'''Hooks and the scheduler run as the saving user or Administrator, so the
+		rule's authors must hold `ptype` on this exact document. `modified_by` is
+		included because any role with write here can edit another user's rule.'''
+		users = set(user for user in (self.owner, self.modified_by) if user)
+		if not users:
+			return False
+		return all(frappe.has_permission(doc.doctype, ptype, doc=doc, user=user) for user in users)
+
 	def get_documents_for_today(self):
 		'''get list of documents that will be triggered today'''
 		docs = []
@@ -100,6 +109,9 @@ def get_context(context):
 		for d in doc_list:
 			doc = frappe.get_doc(self.document_type, d.name)
 
+			if not self.can_access(doc):
+				continue
+
 			if self.condition and not frappe.safe_eval(self.condition, None, get_context(doc)):
 				continue
 
@@ -109,6 +121,9 @@ def get_context(context):
 
 	def send(self, doc):
 		'''Build recipients and send Notification'''
+
+		if not self.can_access(doc):
+			return
 
 		context = get_context(doc)
 		context = {"doc": doc, "alert": self, "comments": None}
@@ -126,7 +141,7 @@ def get_context(context):
 			if doc.docstatus == 1 and not doc.meta.get_field(self.set_property_after_alert).allow_on_submit:
 				allow_update = False
 
-			if allow_update:
+			if allow_update and self.can_access(doc, "write"):
 				frappe.db.set_value(doc.doctype, doc.name, self.set_property_after_alert,
 					self.property_value, update_modified = False)
 				doc.set(self.set_property_after_alert, self.property_value)
@@ -270,7 +285,8 @@ def run_telegram_notifications(doc, method):
 def get_documents_for_today(notification):
 	notification = frappe.get_doc('Telegram Notification', notification)
 	notification.check_permission('read')
-	return [d.name for d in notification.get_documents_for_today()]
+	return [d.name for d in notification.get_documents_for_today()
+		if frappe.has_permission(d.doctype, 'read', doc=d)]
 
 def trigger_daily_alerts():
 	trigger_notifications(None, "daily")
@@ -298,6 +314,9 @@ def evaluate_alert(doc, alert, event):
 	try:
 		if isinstance(alert, string_types):
 			alert = frappe.get_doc("Telegram Notification", alert)
+
+		if not alert.can_access(doc):
+			return
 
 		context = get_context(doc)
 
