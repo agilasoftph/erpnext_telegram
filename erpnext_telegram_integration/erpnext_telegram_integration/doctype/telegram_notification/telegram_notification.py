@@ -121,15 +121,7 @@ def get_context(context):
 		if self.channel == 'Telegram':
 			self.send_a_telegram_msg(doc, context)
 
-		if self.set_property_after_alert:
-			allow_update = True
-			if doc.docstatus == 1 and not doc.meta.get_field(self.set_property_after_alert).allow_on_submit:
-				allow_update = False
-
-			if allow_update:
-				frappe.db.set_value(doc.doctype, doc.name, self.set_property_after_alert,
-					self.property_value, update_modified = False)
-				doc.set(self.set_property_after_alert, self.property_value)
+		set_property_after_alert(self, doc)
 
 
 	def get_dynamic_recipients(self, doc):
@@ -333,6 +325,46 @@ def evaluate_alert(doc, alert, event):
 
 def get_context(doc):
 	return {"doc": doc, "nowdate": nowdate, "frappe.utils": frappe.utils}
+
+
+def set_property_after_alert(alert, doc):
+	'''Apply the alert's post-send field update on behalf of the users who wrote the alert.
+
+	The update runs inside another user's save, so it is only applied when both the
+	alert's owner and its last editor may write this field on this document.'''
+	fieldname = alert.set_property_after_alert
+	if not fieldname:
+		return
+	value = alert.property_value
+
+	field = doc.meta.get_field(fieldname)
+	if not field:
+		return
+	if doc.docstatus == 1 and not field.allow_on_submit:
+		return
+
+	authors = set(user for user in (alert.owner, alert.modified_by) if user)
+	if not authors:
+		return
+	for user in authors:
+		if not user_can_write_field(user, doc, field):
+			return
+
+	frappe.db.set_value(doc.doctype, doc.name, fieldname, value, update_modified = False)
+	doc.set(fieldname, value)
+
+
+def user_can_write_field(user, doc, field):
+	if not frappe.has_permission(doc.doctype, "write", doc, user=user):
+		return False
+	permlevel = int(field.permlevel or 0)
+	if permlevel == 0:
+		return True
+	roles = set(frappe.get_roles(user))
+	for perm in doc.meta.permissions:
+		if perm.role in roles and int(perm.permlevel or 0) == permlevel and perm.get("write"):
+			return True
+	return False
 
 
 def get_doc_fields(doctype_name):
