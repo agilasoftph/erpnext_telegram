@@ -11,7 +11,7 @@ from frappe.utils import validate_email_address, nowdate, parse_val, is_html, ad
 from frappe.utils.jinja import validate_template
 from frappe.modules.utils import export_module_json, get_doc_module
 from six import string_types
-from erpnext_telegram_integration.erpnext_telegram_integration.doctype.telegram_settings.telegram_settings import send_to_telegram
+from erpnext_telegram_integration.erpnext_telegram_integration.doctype.telegram_settings.telegram_settings import send_telegram_message
 
 class TelegramNotification(Document):
 	def onload(self):
@@ -153,11 +153,10 @@ def get_context(context):
 		message=  message + frappe.render_template(self.message, context)
 		attachment = self.get_attachment(doc)
 		for telegram_user in recipients_telegram_user_list:
-			send_to_telegram(
-				telegram_user=telegram_user,
-				message= message,
-				reference_doctype = doc.doctype,
-				reference_name = doc.name,
+			send_telegram_message(
+				frappe.get_doc('Telegram User Settings', telegram_user),
+				message,
+				reference_doc = doc,
 				attachment = attachment)
 			
 			doc.message_notification = message
