@@ -4,17 +4,57 @@
 
 from __future__ import unicode_literals
 import frappe
+from frappe import _
 from frappe.model.document import Document
 import telegram
 import binascii
 import os
+
+# Field on each party doctype that names the User who represents that party.
+PARTY_USER_FIELDS = {
+	"Employee": "user_id",
+	"Contact": "user",
+	"Student": "user",
+}
+
+
+def is_telegram_manager(user):
+	return user == "Administrator" or "System Manager" in frappe.get_roles(user)
+
+
+def get_party_user(party, telegram_user):
+	if party == "User":
+		return telegram_user
+	fieldname = PARTY_USER_FIELDS.get(party)
+	if not fieldname:
+		return None
+	return frappe.db.get_value(party, telegram_user, fieldname)
+
+
+def can_bind_party(user, party, telegram_user):
+	"""Whether `user` may route alerts for `party`/`telegram_user` to a chat."""
+	if not user or user == "Guest":
+		return False
+	if not party and not telegram_user:
+		return True
+	if is_telegram_manager(user):
+		return True
+	if not party or not telegram_user:
+		return False
+	return get_party_user(party, telegram_user) == user
 
 
 class TelegramUserSettings(Document):
 	
 
 	def validate(self):
-		pass
+		self.validate_party_binding()
+
+	def validate_party_binding(self):
+		for user in {frappe.session.user, self.owner or frappe.session.user}:
+			if not can_bind_party(user, self.party, self.telegram_user):
+				frappe.throw(_("{0} is not allowed to link a Telegram chat to {1} {2}").format(
+					user, self.party or "", self.telegram_user or ""), frappe.PermissionError)
 
 
 	def get_token_settings(self):

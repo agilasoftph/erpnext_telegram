@@ -20,9 +20,14 @@ class TelegramSettings(Document):
 @frappe.whitelist()
 def send_to_telegram(telegram_user, message, reference_doctype=None, reference_name=None, attachment=None):
 
-	space = "\n" * 2
 	telegram_chat_id = frappe.db.get_value('Telegram User Settings', telegram_user,'telegram_chat_id')
 	telegram_settings = frappe.db.get_value('Telegram User Settings', telegram_user,'telegram_settings')
+	send_to_telegram_chat(telegram_chat_id, telegram_settings, message,
+		reference_doctype=reference_doctype, reference_name=reference_name, attachment=attachment)
+
+
+def send_to_telegram_chat(telegram_chat_id, telegram_settings, message, reference_doctype=None, reference_name=None, attachment=None):
+	space = "\n" * 2
 	telegram_token = frappe.db.get_value('Telegram Settings', telegram_settings,'telegram_token')
 	bot = telegram.Bot(token=telegram_token)
 

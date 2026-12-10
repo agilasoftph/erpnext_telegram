@@ -11,7 +11,10 @@ from frappe.utils import validate_email_address, nowdate, parse_val, is_html, ad
 from frappe.utils.jinja import validate_template
 from frappe.modules.utils import export_module_json, get_doc_module
 from six import string_types
-from erpnext_telegram_integration.erpnext_telegram_integration.doctype.telegram_settings.telegram_settings import send_to_telegram
+from erpnext_telegram_integration.erpnext_telegram_integration.doctype.telegram_settings.telegram_settings import send_to_telegram_chat
+from erpnext_telegram_integration.erpnext_telegram_integration.doctype.telegram_user_settings.telegram_user_settings import can_bind_party
+
+RECIPIENT_FIELDS = ['name', 'owner', 'party', 'telegram_user', 'telegram_settings', 'telegram_chat_id']
 
 class TelegramNotification(Document):
 	def onload(self):
@@ -133,37 +136,51 @@ def get_context(context):
 
 
 	def get_dynamic_recipients(self, doc):
-		recipients_telegram_user_list =[]
+		recipients = []
 		if self.dynamic_recipients:
 			fields = get_doc_fields(self.document_type)
 			for d in fields:
-				telegram_user_list = frappe.get_all('Telegram User Settings', filters={'party': d["field_options"], 'telegram_user': doc.get(d["fieldname"])}, fields=['name', 'telegram_settings','telegram_user'])
-				for i in telegram_user_list:
-					recipients_telegram_user_list.append(i.name)
-		return recipients_telegram_user_list
+				if not doc.get(d["fieldname"]):
+					continue
+				telegram_user_list = frappe.get_all('Telegram User Settings',
+					filters={'party': d["field_options"], 'telegram_user': doc.get(d["fieldname"])},
+					fields=RECIPIENT_FIELDS)
+				for row in telegram_user_list:
+					# A profile only receives the party's alerts if whoever created it may act for that party.
+					if row.party == d["field_options"] and row.telegram_user == doc.get(d["fieldname"]) \
+						and can_bind_party(row.owner, row.party, row.telegram_user):
+						recipients.append(row)
+		return recipients
 
 
 	def send_a_telegram_msg(self, doc, context):
-		recipients_telegram_user_list = []
+		recipients = []
 		if self.telegram_user:
-			recipients_telegram_user_list.append(self.telegram_user)
-		recipients_telegram_user_list.extend(self.get_dynamic_recipients(doc))
+			recipients.extend(frappe.get_all('Telegram User Settings',
+				filters={'name': self.telegram_user}, fields=RECIPIENT_FIELDS))
+		recipients.extend(self.get_dynamic_recipients(doc))
 		space = "\n" * 2
 		message= frappe.render_template(self.subject, context) +space
 		message=  message + frappe.render_template(self.message, context)
 		attachment = self.get_attachment(doc)
-		for telegram_user in recipients_telegram_user_list:
-			send_to_telegram(
-				telegram_user=telegram_user,
-				message= message,
-				reference_doctype = doc.doctype,
-				reference_name = doc.name,
-				attachment = attachment)
-			
+		for recipient in recipients:
+			try:
+				send_to_telegram_chat(
+					telegram_chat_id=recipient.telegram_chat_id,
+					telegram_settings=recipient.telegram_settings,
+					message= message,
+					reference_doctype = doc.doctype,
+					reference_name = doc.name,
+					attachment = attachment)
+			except Exception:
+				frappe.log_error(message=frappe.get_traceback(),
+					title=_("Telegram Notification {0} could not be sent to {1}").format(self.name, recipient.name))
+				continue
+
 			doc.message_notification = message
 			doc.from_user = frappe.session.user
-			doc.party_type = frappe.get_value('Telegram User Settings',telegram_user,'party')
-			doc.to_party = frappe.get_value('Telegram User Settings',telegram_user,'telegram_user')
+			doc.party_type = recipient.party
+			doc.to_party = recipient.telegram_user
 			creat_extra_notification_log(doc)
 
 	def get_attachment(self, doc):
@@ -290,7 +307,11 @@ def trigger_notifications(doc, method=None):
 			alert = frappe.get_doc("Telegram Notification", d.name)
 
 			for doc in alert.get_documents_for_today():
-				evaluate_alert(doc, alert, alert.event)
+				try:
+					evaluate_alert(doc, alert, alert.event)
+				except Exception:
+					frappe.log_error(message=frappe.get_traceback(),
+						title=_("Daily Telegram Notification {0} failed for {1}").format(alert.name, doc.name))
 				frappe.db.commit()
 
 def evaluate_alert(doc, alert, event):
