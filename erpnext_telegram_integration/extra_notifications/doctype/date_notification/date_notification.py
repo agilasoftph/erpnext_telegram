@@ -8,6 +8,7 @@ from frappe import _
 from frappe.model.document import Document
 from frappe.utils import nowdate, add_to_date
 from jinja2 import TemplateError
+from erpnext_telegram_integration import notification_condition
 
 class DateNotification(Document):
 
@@ -16,12 +17,7 @@ class DateNotification(Document):
 		
 
 	def validate_condition(self):
-		temp_doc = frappe.new_doc(self.doctype_name)
-		if self.condition:
-			try:
-				frappe.safe_eval(self.condition, None, get_context(temp_doc))
-			except Exception:
-				frappe.throw(_("The Condition '{0}' is invalid").format(self.condition))
+		notification_condition.validate_condition(self.condition)
 
 
 	def get_documents_for_today(self):
@@ -59,7 +55,7 @@ class DateNotification(Document):
 					doc = frappe.get_doc(child_doc.parenttype, child_doc.parent)
 					
 
-				if self.condition and not frappe.safe_eval(self.condition, None, get_context(doc)):
+				if self.condition and not notification_condition.evaluate_condition(self.condition, doc):
 					continue
 
 				doc.child_doctype_name = child_doctype_name 
@@ -152,9 +148,8 @@ def trigger_daily_alerts():
 
 def evaluate_alert(doc, alert):
 	try:
-		context = get_context(doc)
 		if alert.condition:
-			if not frappe.safe_eval(alert.condition, None, context):
+			if not notification_condition.evaluate_condition(alert.condition, doc):
 				return
 		alert.creat_extra_notification_log(doc)
 	except TemplateError:

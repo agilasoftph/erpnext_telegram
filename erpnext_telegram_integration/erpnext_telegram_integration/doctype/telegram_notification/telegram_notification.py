@@ -11,6 +11,7 @@ from frappe.utils import validate_email_address, nowdate, parse_val, is_html, ad
 from frappe.utils.jinja import validate_template
 from frappe.modules.utils import export_module_json, get_doc_module
 from six import string_types
+from erpnext_telegram_integration import notification_condition
 from erpnext_telegram_integration.erpnext_telegram_integration.doctype.telegram_settings.telegram_settings import send_to_telegram
 
 class TelegramNotification(Document):
@@ -63,12 +64,7 @@ def get_context(context):
 			frappe.throw(_('Cannot edit Standard Notification. To edit, please disable this and duplicate it'))
 
 	def validate_condition(self):
-		temp_doc = frappe.new_doc(self.document_type)
-		if self.condition:
-			try:
-				frappe.safe_eval(self.condition, None, get_context(temp_doc))
-			except Exception:
-				frappe.throw(_("The Condition '{0}' is invalid").format(self.condition))
+		notification_condition.validate_condition(self.condition)
 
 	def validate_forbidden_types(self):
 		forbidden_document_types = ("Email Queue",)
@@ -100,7 +96,7 @@ def get_context(context):
 		for d in doc_list:
 			doc = frappe.get_doc(self.document_type, d.name)
 
-			if self.condition and not frappe.safe_eval(self.condition, None, get_context(doc)):
+			if self.condition and not notification_condition.evaluate_condition(self.condition, doc):
 				continue
 
 			docs.append(doc)
@@ -299,10 +295,8 @@ def evaluate_alert(doc, alert, event):
 		if isinstance(alert, string_types):
 			alert = frappe.get_doc("Telegram Notification", alert)
 
-		context = get_context(doc)
-
 		if alert.condition:
-			if not frappe.safe_eval(alert.condition, None, context):
+			if not notification_condition.evaluate_condition(alert.condition, doc):
 				return
 
 		if event=="Value Change" and not doc.is_new():
