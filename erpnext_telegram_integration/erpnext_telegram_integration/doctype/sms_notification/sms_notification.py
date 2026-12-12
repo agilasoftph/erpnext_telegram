@@ -40,6 +40,7 @@ class SMSNotification(Document):
 
 		self.validate_forbidden_types()
 		self.validate_condition()
+		self.validate_set_property()
 		self.validate_standard()
 		frappe.cache().hdel('sms_notifications', self.document_type)
 
@@ -69,6 +70,16 @@ class SMSNotification(Document):
 
 	def validate_condition(self):
 		notification_condition.validate_condition(self.condition)
+
+	def validate_set_property(self):
+		if self.set_property_after_alert and not frappe.has_permission(self.document_type, "write"):
+			frappe.throw(_("You need write permission on {0} to set a property after the alert").format(
+				_(self.document_type)), frappe.PermissionError)
+
+	def can_set_property(self, doc):
+		'''The rule's last editor must be allowed to write this record'''
+		user = self.modified_by or self.owner
+		return bool(user) and frappe.has_permission(doc.doctype, "write", doc, user=user)
 
 	def validate_forbidden_types(self):
 		forbidden_document_types = ("Email Queue",)
@@ -124,6 +135,9 @@ class SMSNotification(Document):
 		if self.set_property_after_alert:
 			allow_update = True
 			if doc.docstatus == 1 and not doc.meta.get_field(self.set_property_after_alert).allow_on_submit:
+				allow_update = False
+
+			if allow_update and not self.can_set_property(doc):
 				allow_update = False
 
 			if allow_update:
