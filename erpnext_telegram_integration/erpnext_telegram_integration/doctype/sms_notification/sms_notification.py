@@ -277,7 +277,6 @@ def trigger_notifications(doc, method=None):
 				frappe.db.commit()
 
 def evaluate_alert(doc, alert, event):
-	from jinja2 import TemplateError
 	try:
 		if isinstance(alert, string_types):
 			alert = frappe.get_doc("SMS Notification", alert)
@@ -307,12 +306,18 @@ def evaluate_alert(doc, alert, event):
 			# except for validate type event.
 			doc = frappe.get_doc(doc.doctype, doc.name)
 		alert.send(doc)
-	except TemplateError:
-		frappe.throw(_("Error while evaluating Notification {0}. Please fix your template.").format(alert))
-	except Exception as e:
-		error_log = frappe.log_error(message=frappe.get_traceback(), title=str(e))
-		frappe.throw(_("Error in Notification: {}".format(
-			frappe.utils.get_link_to_form('Error Log', error_log.name))))
+	except Exception:
+		# A broken alert must never cancel the save, submit or load that triggered it.
+		log_alert_failure(alert)
+
+def log_alert_failure(alert):
+	try:
+		name = alert if isinstance(alert, string_types) else alert.name
+		# Error Log title is a 140 character Data field; a longer title would raise again.
+		title = _("SMS Notification {0} failed").format(name)[:140]
+		frappe.log_error(message=frappe.get_traceback(), title=title)
+	except Exception:
+		pass
 
 def get_context(doc):
 	return {"doc": doc, "nowdate": nowdate, "frappe.utils": frappe.utils}
