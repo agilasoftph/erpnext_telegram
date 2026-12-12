@@ -10,6 +10,7 @@ from frappe.utils import validate_email_address, nowdate, parse_val, is_html, ad
 from frappe.utils.jinja import validate_template
 from frappe.modules.utils import export_module_json, get_doc_module
 from six import string_types
+from erpnext_telegram_integration import notification_condition
 from frappe.core.doctype.sms_settings.sms_settings import send_sms
 from frappe.contacts.doctype.contact.contact import get_default_contact, get_contact_details
 
@@ -39,6 +40,7 @@ class SMSNotification(Document):
 
 		self.validate_forbidden_types()
 		self.validate_condition()
+		self.validate_set_property()
 		self.validate_standard()
 		frappe.cache().hdel('sms_notifications', self.document_type)
 
@@ -67,12 +69,17 @@ class SMSNotification(Document):
 			frappe.throw(_('Cannot edit Standard Notification. To edit, please disable this and duplicate it'))
 
 	def validate_condition(self):
-		temp_doc = frappe.new_doc(self.document_type)
-		if self.condition:
-			try:
-				frappe.safe_eval(self.condition, None, get_context(temp_doc))
-			except Exception:
-				frappe.throw(_("The Condition '{0}' is invalid").format(self.condition))
+		notification_condition.validate_condition(self.condition)
+
+	def validate_set_property(self):
+		if self.set_property_after_alert and not frappe.has_permission(self.document_type, "write"):
+			frappe.throw(_("You need write permission on {0} to set a property after the alert").format(
+				_(self.document_type)), frappe.PermissionError)
+
+	def can_set_property(self, doc):
+		'''The rule's last editor must be allowed to write this record'''
+		user = self.modified_by or self.owner
+		return bool(user) and frappe.has_permission(doc.doctype, "write", doc, user=user)
 
 	def validate_forbidden_types(self):
 		forbidden_document_types = ("Email Queue",)
@@ -104,7 +111,7 @@ class SMSNotification(Document):
 		for d in doc_list:
 			doc = frappe.get_doc(self.document_type, d.name)
 
-			if self.condition and not frappe.safe_eval(self.condition, None, get_context(doc)):
+			if self.condition and not notification_condition.evaluate_condition(self.condition, doc):
 				continue
 
 			docs.append(doc)
@@ -128,6 +135,9 @@ class SMSNotification(Document):
 		if self.set_property_after_alert:
 			allow_update = True
 			if doc.docstatus == 1 and not doc.meta.get_field(self.set_property_after_alert).allow_on_submit:
+				allow_update = False
+
+			if allow_update and not self.can_set_property(doc):
 				allow_update = False
 
 			if allow_update:
@@ -282,10 +292,8 @@ def evaluate_alert(doc, alert, event):
 		if isinstance(alert, string_types):
 			alert = frappe.get_doc("SMS Notification", alert)
 
-		context = get_context(doc)
-
 		if alert.condition:
-			if not frappe.safe_eval(alert.condition, None, context):
+			if not notification_condition.evaluate_condition(alert.condition, doc):
 				return
 
 		if event=="Value Change" and not doc.is_new():
