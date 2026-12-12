@@ -79,8 +79,17 @@ class DateNotification(Document):
 	def creat_extra_notification_log(self, doc):
 		child_doctype_name = _(doc.child_doctype_name)+ " "
 		date_value = doc.date_value
+		subject = _(doc.doctype) +" "+_(doc.name) +" "+ child_doctype_name + _(doc.date_notification["label"]) +" "+ date_value
+		if frappe.db.exists('Extra Notification Log', {
+			'type': 'Date',
+			'doctype_name': doc.doctype,
+			'doc_name': doc.name,
+			'subject': subject,
+			'creation': ('>=', nowdate()),
+		}):
+			return
 		enl_doc = frappe.new_doc('Extra Notification Log')
-		enl_doc.subject = _(doc.doctype) +" "+_(doc.name) +" "+ child_doctype_name + _(doc.date_notification["label"]) +" "+ date_value
+		enl_doc.subject = subject
 		enl_doc.doctype_name = doc.doctype
 		enl_doc.doc_name = doc.name
 		enl_doc.status = "Open"
@@ -131,7 +140,6 @@ def get_documents_for_today(notification):
 	return [d.name for d in notification.get_documents_for_today()]
 
 
-@frappe.whitelist()
 def trigger_daily_alerts():
 	if frappe.flags.in_import or frappe.flags.in_patch:
 		# don't send notifications while syncing or patching
