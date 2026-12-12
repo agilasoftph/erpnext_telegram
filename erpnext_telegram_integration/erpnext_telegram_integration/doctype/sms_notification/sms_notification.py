@@ -10,6 +10,7 @@ from frappe.utils import validate_email_address, nowdate, parse_val, is_html, ad
 from frappe.utils.jinja import validate_template
 from frappe.modules.utils import export_module_json, get_doc_module
 from six import string_types
+from erpnext_telegram_integration.notification_template import get_plain_context, render_notification_template
 from frappe.core.doctype.sms_settings.sms_settings import send_sms
 from frappe.contacts.doctype.contact.contact import get_default_contact, get_contact_details
 
@@ -114,10 +115,9 @@ class SMSNotification(Document):
 	def send(self, doc):
 		'''Build recipients and send Notification'''
 
-		context = get_context(doc)
-		context = {"doc": doc, "alert": self, "comments": None}
-		if doc.get("_comments"):
-			context["comments"] = json.loads(doc.get("_comments"))
+		comments = json.loads(doc.get("_comments")) if doc.get("_comments") else None
+		alert = {key: self.get(key) for key in ("name", "subject", "document_type", "event", "channel")}
+		context = get_plain_context(doc, alert=alert, comments=comments)
 
 		if self.is_standard:
 			self.load_standard_properties(context)
@@ -138,8 +138,8 @@ class SMSNotification(Document):
 
 	def send_sms_msg(self, doc, context):
 			space = "\n"
-			message= frappe.render_template(self.subject, context) +space
-			message=  message + frappe.render_template(self.message, context)
+			message= render_notification_template(self.subject, context) +space
+			message=  message + render_notification_template(self.message, context)
 			recipients_no_list = self.get_recipients_no_list()
 			recipients_no_list.extend(self.get_dynamic_recipients(doc))
 			if validate_sms_settings():
@@ -315,7 +315,7 @@ def evaluate_alert(doc, alert, event):
 			frappe.utils.get_link_to_form('Error Log', error_log.name))))
 
 def get_context(doc):
-	return {"doc": doc, "nowdate": nowdate, "frappe.utils": frappe.utils}
+	return get_plain_context(doc)
 
 
 def get_doc_fields(doctype_name):

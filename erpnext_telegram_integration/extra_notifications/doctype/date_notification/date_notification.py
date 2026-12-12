@@ -8,6 +8,7 @@ from frappe import _
 from frappe.model.document import Document
 from frappe.utils import nowdate, add_to_date
 from jinja2 import TemplateError
+from erpnext_telegram_integration.notification_template import get_plain_context
 
 class DateNotification(Document):
 
@@ -92,7 +93,7 @@ class DateNotification(Document):
 
 
 def get_context(doc):
-	return {"doc": doc, "nowdate": nowdate, "frappe.utils": frappe.utils}
+	return get_plain_context(doc)
 
 @frappe.whitelist()
 def get_date_fields(doctype_name):
